@@ -146,7 +146,7 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 	                                             AuthenticationContext context)
 			throws AuthenticationFailedException {
 		String username = null;
-		AuthenticatedUser authenticatedUser;
+		AuthenticatedUser authenticatedUser = null;
 		String tenantDomain = context.getTenantDomain();
 		context.setProperty(TOTPAuthenticatorConstants.AUTHENTICATION,
 		                    TOTPAuthenticatorConstants.AUTHENTICATOR_NAME);
@@ -156,9 +156,37 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 		}
 		String retryParam = "";
 		try {
-			FederatedAuthenticatorUtil.setUsernameFromFirstStep(context);
-			username = String.valueOf(context.getProperty("username"));
-			authenticatedUser = (AuthenticatedUser) context.getProperty("authenticatedUser");
+			StepConfig prevStepConfig = context.getSequenceConfig().getStepMap()
+					.get(context.getCurrentStep() - 1);
+			boolean unsafeForUtil = prevStepConfig != null
+					&& (prevStepConfig.getAuthenticatedAutenticator() == null
+						|| prevStepConfig.getAuthenticatedAutenticator()
+								.getApplicationAuthenticator() == null);
+			if (unsafeForUtil) {
+				AuthenticatedUser stepUser = prevStepConfig.getAuthenticatedUser() != null
+						? prevStepConfig.getAuthenticatedUser() : context.getSubject();
+				if (stepUser != null) {
+					authenticatedUser = stepUser;
+					username = stepUser.getUserName();
+					context.setProperty("username", username);
+					context.setProperty("authenticatedUser", authenticatedUser);
+				}
+			} else {
+				FederatedAuthenticatorUtil.setUsernameFromFirstStep(context);
+				username = String.valueOf(context.getProperty("username"));
+				authenticatedUser = (AuthenticatedUser) context.getProperty("authenticatedUser");
+				if (StringUtils.isEmpty(username) || "null".equals(username)
+						|| authenticatedUser == null) {
+					if (prevStepConfig != null
+							&& prevStepConfig.getAuthenticatedUser() != null) {
+						authenticatedUser = prevStepConfig.getAuthenticatedUser();
+						username = authenticatedUser.getUserName();
+					} else if (context.getSubject() != null) {
+						authenticatedUser = context.getSubject();
+						username = authenticatedUser.getUserName();
+					}
+				}
+			}
 			// find the authenticated user.
 			if (authenticatedUser == null) {
 				throw new AuthenticationFailedException(
@@ -292,7 +320,7 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 	                                             AuthenticationContext context)
 			throws AuthenticationFailedException {
 		String token = request.getParameter(TOTPAuthenticatorConstants.TOKEN);
-		String username = context.getProperty("username").toString();
+		String username = resolveUsernameFromContext(context);
 		validateAccountLockStatusForLocalUser(context, username);
 		if (StringUtils.isBlank(token)) {
 			handleTotpVerificationFail(context);
@@ -458,6 +486,29 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 	}
 
 	/**
+	 * Resolve the username from all available sources
+	 *
+	 * @param context AuthenticationContext
+	 * @return username, or null if not resolvable
+	 */
+	private String resolveUsernameFromContext(AuthenticationContext context) {
+
+		Object usernameProp = context.getProperty("username");
+		if (usernameProp != null && !"null".equals(usernameProp.toString())) {
+			return usernameProp.toString();
+		}
+		StepConfig prevStepConfig = context.getSequenceConfig().getStepMap()
+				.get(context.getCurrentStep() - 1);
+		if (prevStepConfig != null && prevStepConfig.getAuthenticatedUser() != null) {
+			return prevStepConfig.getAuthenticatedUser().getUserName();
+		}
+		if (context.getSubject() != null) {
+			return context.getSubject().getUserName();
+		}
+		return null;
+	}
+
+	/**
 	 * Check whether TOTP is enabled for local user or not.
 	 *
 	 * @param username Username of the user
@@ -595,7 +646,7 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 					break;
 			}
 		}
-		String username = context.getProperty("username").toString();
+		String username = resolveUsernameFromContext(context);
 		Map<String, String> claimValues = getUserClaimValues(authenticatedUser, username);
 		if (claimValues == null) {
 			claimValues = new HashMap<>();
@@ -656,7 +707,7 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 			}
 		}
 
-		String username = context.getProperty("username").toString();
+		String username = resolveUsernameFromContext(context);
 		String usernameWithDomain = IdentityUtil.addDomainToName(authenticatedUser.getUserName(),
 				authenticatedUser.getUserStoreDomain());
 		try {
