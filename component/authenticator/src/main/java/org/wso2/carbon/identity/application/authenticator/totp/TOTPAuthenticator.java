@@ -156,15 +156,31 @@ public class TOTPAuthenticator extends AbstractApplicationAuthenticator
 		}
 		String retryParam = "";
 		try {
-			StepConfig prevStepConfig = context.getSequenceConfig().getStepMap()
-					.get(context.getCurrentStep() - 1);
-			boolean unsafeForUtil = prevStepConfig != null
-					&& (prevStepConfig.getAuthenticatedAutenticator() == null
-						|| prevStepConfig.getAuthenticatedAutenticator()
-								.getApplicationAuthenticator() == null);
+			Map<Integer, StepConfig> stepMap = context.getSequenceConfig().getStepMap();
+			StepConfig prevStepConfig = stepMap.get(context.getCurrentStep() - 1);
+			boolean unsafeForUtil = false;
+			for (StepConfig sc : stepMap.values()) {
+				if (sc != null && sc.getAuthenticatedUser() != null
+						&& (sc.getAuthenticatedAutenticator() == null
+							|| sc.getAuthenticatedAutenticator()
+									.getApplicationAuthenticator() == null)) {
+					unsafeForUtil = true;
+					break;
+				}
+			}
 			if (unsafeForUtil) {
-				AuthenticatedUser stepUser = prevStepConfig.getAuthenticatedUser() != null
-						? prevStepConfig.getAuthenticatedUser() : context.getSubject();
+				// Bypass the util and resolve the user directly from the nearest previous step.
+				AuthenticatedUser stepUser = null;
+				for (int i = context.getCurrentStep() - 1; i >= 1; i--) {
+					StepConfig sc = stepMap.get(i);
+					if (sc != null && sc.getAuthenticatedUser() != null) {
+						stepUser = sc.getAuthenticatedUser();
+						break;
+					}
+				}
+				if (stepUser == null) {
+					stepUser = context.getSubject();
+				}
 				if (stepUser != null) {
 					authenticatedUser = stepUser;
 					username = stepUser.getUserName();
